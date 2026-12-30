@@ -373,7 +373,7 @@ export function PaymentPage() {
             <section className="payment-panel">
               <div className="payment-provider-bar">
                 <strong>
-                  <span>▦ KHQR</span>
+                  <span>KHQR</span>
                   National Bank of Cambodia · Bakong Network
                 </strong>
 
@@ -385,7 +385,7 @@ export function PaymentPage() {
 
                 <p>
                   Open your preferred Cambodian mobile banking
-                  application (ABA, ACLEDA, Wing, Canadia, etc.)
+                  application
                   and scan the dynamic KHQR code below.
                 </p>
               </div>
