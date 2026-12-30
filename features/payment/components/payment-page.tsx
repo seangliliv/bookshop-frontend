@@ -156,9 +156,10 @@ export function PaymentPage() {
     try {
       // Step 1: Create the order.
       // Prices and totals are calculated by the backend.
-      
+  
       let createdOrder = order;
-      
+  
+      // Otherwise, create a new order.
       if (!createdOrder) {
         const orderResponse = await fetch("/api/orders", {
           method: "POST",
@@ -183,17 +184,17 @@ export function PaymentPage() {
             delivery_note: checkout.customer.deliveryNotes || null,
           }),
         });
-      
+  
         const orderData = await readJson(orderResponse);
-      
+  
         if (!orderResponse.ok) {
           throw new Error(responseError(orderData));
         }
-      
+  
         createdOrder = orderData as unknown as Order;
         setOrder(createdOrder);
       }
-      
+  
       // Step 2: Request KHQR payment.
       const paymentResponse = await fetch(
         `/api/orders/${encodeURIComponent(createdOrder.id)}/payment`,
@@ -205,17 +206,27 @@ export function PaymentPage() {
           credentials: "include",
         },
       );
-      
+  
       const paymentData = await readJson(paymentResponse);
-      
+  
       if (!paymentResponse.ok) {
         throw new Error(responseError(paymentData));
       }
-      
+  
       const result = paymentData as unknown as PaymentResponse;
-      
+  
       setPayment(result);
       setState("waiting");
+  
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong.",
+      );
+  
+      setState("error");
+    }
 
 
       const orderResponse = await fetch("/api/orders", {
