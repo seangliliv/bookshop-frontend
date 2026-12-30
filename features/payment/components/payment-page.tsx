@@ -190,7 +190,7 @@ export function PaymentPage() {
         throw new Error(responseError(orderData));
       }
 
-      const createdOrder = orderData as unknown as Order;
+      let createdOrder = order;
       setOrder(createdOrder);
 
       // Step 2: Request the actual KHQR payment.
