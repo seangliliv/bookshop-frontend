@@ -1,8 +1,7 @@
-
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { SiteNavigation } from "@/features/catalog/components/site-navigation";
 import { SiteFooter } from "@/features/catalog/components/site-footer";
@@ -53,11 +52,7 @@ type PaymentResponse = {
   gateway?: Record<string, unknown>;
 };
 
-type PaymentState =
-  | "ready"
-  | "creating"
-  | "waiting"
-  | "error";
+type PaymentState = "ready" | "creating" | "waiting" | "error";
 
 function money(amount: number, currency = "KHR") {
   if (currency === "USD") {
@@ -96,7 +91,10 @@ function findQrImage(value: unknown): string | null {
       "image",
     ]) {
       const result = findQrImage(data[key]);
-      if (result) return result;
+
+      if (result) {
+        return result;
+      }
     }
   }
 
@@ -104,8 +102,14 @@ function findQrImage(value: unknown): string | null {
 }
 
 function responseError(data: Record<string, unknown>) {
-  if (typeof data.detail === "string") return data.detail;
-  if (typeof data.message === "string") return data.message;
+  if (typeof data.detail === "string") {
+    return data.detail;
+  }
+
+  if (typeof data.message === "string") {
+    return data.message;
+  }
+
   return "Unable to process your payment request.";
 }
 
@@ -118,6 +122,9 @@ export function PaymentPage() {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
 
+  // Prevent the automatic payment request from running more than once.
+  const paymentStarted = useRef(false);
+
   const [footerState, setFooterState] =
     useState<CatalogState>(DEFAULT_CATALOG_STATE);
 
@@ -128,13 +135,24 @@ export function PaymentPage() {
     }));
   };
 
+  // Load checkout information saved by the checkout page.
   useEffect(() => {
     try {
       const saved = sessionStorage.getItem("shine-checkout");
 
-      if (saved) {
-        setCheckout(JSON.parse(saved) as CheckoutData);
+      if (!saved) {
+        setCheckout(null);
+        return;
       }
+
+      const parsed = JSON.parse(saved) as CheckoutData;
+
+      if (!parsed.items || parsed.items.length === 0) {
+        setCheckout(null);
+        return;
+      }
+
+      setCheckout(parsed);
     } catch {
       setCheckout(null);
     }
@@ -147,53 +165,66 @@ export function PaymentPage() {
     >;
   }
 
-  async function createPayment() {
-    if (!checkout || state === "creating" || payment) return;
+  // Create the order and request KHQR payment.
+  const createPayment = useCallback(async () => {
+    if (!checkout || state === "creating" || payment) {
+      return;
+    }
 
     setState("creating");
     setError("");
 
     try {
-      // Step 1: Create the order.
-      // Prices and totals are calculated by the backend.
+      let createdOrder = order;
 
-      const orderResponse = await fetch("/api/orders", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "include",
-        body: JSON.stringify({
-          items: checkout.items.map((item) => ({
-            book_id: item.bookId,
-            quantity: item.quantity,
-          })),
+      // Step 1: Create the order if it does not already exist.
+      if (!createdOrder) {
+        const orderResponse = await fetch("/api/orders", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          credentials: "include",
+          body: JSON.stringify({
+            items: checkout.items.map((item) => ({
+              book_id: item.bookId,
+              quantity: item.quantity,
+            })),
 
-          recipient_name: checkout.customer.fullName || "",
-          recipient_phone: checkout.customer.phone || "",
-          delivery_city: "Phnom Penh",
-          delivery_district: checkout.customer.district || "",
-          delivery_commune: checkout.customer.commune || "",
-          delivery_address: [
-            checkout.customer.address,
-            checkout.customer.village,
-          ]
-            .filter(Boolean)
-            .join(", "),
-          delivery_note: checkout.customer.deliveryNotes || null,
-        }),
-      });
+            recipient_name: checkout.customer.fullName || "",
+            recipient_phone: checkout.customer.phone || "",
 
-      const orderData = await readJson(orderResponse);
+            delivery_city: checkout.customer.province || "Phnom Penh",
+            delivery_district: checkout.customer.district || "",
+            delivery_commune: checkout.customer.commune || "",
 
-      if (!orderResponse.ok) {
-        throw new Error(responseError(orderData));
+            delivery_address: [
+              checkout.customer.address,
+              checkout.customer.village,
+            ]
+              .filter(Boolean)
+              .join(", "),
+
+            delivery_note: checkout.customer.deliveryNotes || null,
+          }),
+        });
+
+        const orderData = await readJson(orderResponse);
+
+        if (!orderResponse.ok) {
+          throw new Error(responseError(orderData));
+        }
+
+        createdOrder = orderData as unknown as Order;
+
+        if (!createdOrder.id) {
+          throw new Error("The backend did not return an order ID.");
+        }
+
+        setOrder(createdOrder);
       }
 
-      let createdOrder = order;
-      setOrder(createdOrder);
-
-      // Step 2: Request the actual KHQR payment.
+      // Step 2: Request the actual KHQR payment from the backend.
       const paymentResponse = await fetch(
         `/api/orders/${encodeURIComponent(createdOrder.id)}/payment`,
         {
@@ -224,13 +255,26 @@ export function PaymentPage() {
 
       setState("error");
     }
-  }
+  }, [checkout, order, payment, state]);
+
+  // Automatically start payment creation after checkout data is loaded.
+  useEffect(() => {
+    if (!checkout || paymentStarted.current) {
+      return;
+    }
+
+    paymentStarted.current = true;
+    void createPayment();
+  }, [checkout, createPayment]);
 
   async function copyReference() {
-    if (!payment?.reference) return;
+    if (!payment?.reference) {
+      return;
+    }
 
     try {
       await navigator.clipboard.writeText(payment.reference);
+
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -238,12 +282,10 @@ export function PaymentPage() {
     }
   }
 
-  const qrImage = payment
-    ? findQrImage(payment.gateway)
-    : null;
-
+  const qrImage = payment ? findQrImage(payment.gateway) : null;
   const customer = checkout?.customer ?? {};
 
+  // Checkout information not found.
   if (!checkout) {
     return (
       <>
@@ -252,10 +294,12 @@ export function PaymentPage() {
         <main className="payment-page">
           <section className="payment-empty">
             <h1>Checkout information not found</h1>
+
             <p>
               Your checkout session may have expired.
-              Please return to your cart.
+              Please return to your cart and try again.
             </p>
+
             <Link href="/cart" className="payment-primary">
               Return to Cart
             </Link>
@@ -275,10 +319,9 @@ export function PaymentPage() {
       <SiteNavigation />
 
       <main className="payment-page">
-
         {/* Checkout progress */}
 
-        <nav className="payment-stepper">
+        <nav className="payment-stepper" aria-label="Checkout progress">
           <Link href="/cart" className="payment-step complete">
             <span>✓</span>
             Cart
@@ -306,38 +349,40 @@ export function PaymentPage() {
 
           <div>
             <small>ORDER REFERENCE</small>
+
             <strong>
-              #{payment?.reference || order?.id || "Not created"}
+              #{payment?.reference || order?.id || "Creating order..."}
             </strong>
+
             <p>Merchant: Shine Book Shop · Phnom Penh</p>
           </div>
 
           <div className="payment-due">
             <small>TOTAL AMOUNT DUE</small>
+
             <strong>
-              {order ? money(order.total, order.currency) : "—"}
+              {order ? money(order.total, order.currency) : "Calculating..."}
             </strong>
           </div>
         </section>
 
         <div className="payment-layout">
-
           {/* Main payment section */}
 
           <div className="payment-main">
-
             <section className="payment-panel">
-
               <div className="payment-provider-bar">
                 <strong>
                   <span>▦ KHQR</span>
                   National Bank of Cambodia · Bakong Network
                 </strong>
+
                 <small>Secure Payment</small>
               </div>
 
               <div className="payment-instructions">
                 <h1>Scan to Pay with Bakong KHQR</h1>
+
                 <p>
                   Open your preferred Cambodian mobile banking
                   application (ABA, ACLEDA, Wing, Canadia, etc.)
@@ -345,42 +390,52 @@ export function PaymentPage() {
                 </p>
               </div>
 
+              {/* Payment status */}
+
               <div className="payment-status-tabs">
                 <span className={state === "waiting" ? "selected" : ""}>
                   Waiting
                 </span>
+
                 <span>Verifying</span>
                 <span>Success</span>
                 <span>Expired</span>
               </div>
 
-              {/* QR code */}
+              {/* QR code area */}
 
-              <div className="payment-qr-container">
-
+              <div className="payment-qr-container" aria-live="polite">
                 {state === "creating" && (
                   <div className="payment-placeholder">
                     <div className="payment-spinner" />
-                    <strong>Generating payment request...</strong>
-                    <p>Please wait.</p>
+
+                    <strong>
+                      Automatically generating your KHQR payment...
+                    </strong>
+
+                    <p>
+                      Please wait while we create your order and payment
+                      request.
+                    </p>
                   </div>
                 )}
 
                 {state === "ready" && (
                   <div className="payment-placeholder">
-                    <div className="payment-qr-symbol">▦</div>
-                    <strong>Ready to generate KHQR</strong>
-                    <p>
-                      Click the button below to create your order
-                      and payment request.
-                    </p>
+                    <div className="payment-spinner" />
+
+                    <strong>Preparing your payment...</strong>
+
+                    <p>Please wait.</p>
                   </div>
                 )}
 
                 {state === "error" && (
                   <div className="payment-placeholder">
                     <div className="payment-error-icon">!</div>
+
                     <strong>Payment request unavailable</strong>
+
                     <p>{error}</p>
                   </div>
                 )}
@@ -396,17 +451,21 @@ export function PaymentPage() {
                     ) : (
                       <div className="payment-placeholder">
                         <div className="payment-qr-symbol">▦</div>
+
                         <strong>Payment request created</strong>
+
                         <p>
-                          The gateway did not return a recognized
-                          QR image URL or image data.
+                          The payment gateway did not return a recognized
+                          QR image. Please check the gateway response
+                          before considering payment ready.
                         </p>
                       </div>
                     )}
                   </>
                 )}
-
               </div>
+
+              {/* Payment reference */}
 
               {payment && (
                 <div className="payment-reference">
@@ -414,6 +473,8 @@ export function PaymentPage() {
                   <strong>{payment.reference}</strong>
                 </div>
               )}
+
+              {/* Waiting status */}
 
               <div className="payment-waiting">
                 <span className="payment-status-dot" />
@@ -426,19 +487,22 @@ export function PaymentPage() {
                         ? "Creating your payment..."
                         : state === "error"
                           ? "Payment request failed"
-                          : "Ready to pay"}
+                          : "Preparing payment..."}
                   </strong>
 
                   <p>
                     {state === "waiting"
                       ? "Your payment request has been created. Final payment confirmation must come from the backend."
-                      : "Use the button below to continue."}
+                      : state === "error"
+                        ? "Please check the error above and retry if appropriate."
+                        : "Your payment request is being generated automatically."}
                   </p>
                 </div>
               </div>
 
-              <div className="payment-actions">
+              {/* Payment actions */}
 
+              <div className="payment-actions">
                 <button
                   type="button"
                   onClick={copyReference}
@@ -447,27 +511,40 @@ export function PaymentPage() {
                   {copied ? "✓ Copied" : "▣ Copy Payment Reference"}
                 </button>
 
-                <button
-                  type="button"
-                  className="payment-primary-button"
-                  onClick={createPayment}
-                  disabled={state === "creating" || !!payment}
-                >
-                  {state === "creating"
-                    ? "Processing..."
-                    : payment
-                      ? "Payment Request Created"
-                      : state === "error"
-                        ? "Try Again"
-                        : "Generate KHQR Payment"}
-                </button>
+                {state === "error" && (
+                  <button
+                    type="button"
+                    className="payment-primary-button"
+                    onClick={() => void createPayment()}
+                  >
+                    Retry Payment Request
+                  </button>
+                )}
 
+                {state === "creating" && (
+                  <button
+                    type="button"
+                    className="payment-primary-button"
+                    disabled
+                  >
+                    Processing...
+                  </button>
+                )}
+
+                {state === "waiting" && (
+                  <button
+                    type="button"
+                    className="payment-primary-button"
+                    disabled
+                  >
+                    Payment Request Created
+                  </button>
+                )}
               </div>
 
               <Link href="/cart" className="payment-cancel">
                 ← Return to Cart
               </Link>
-
             </section>
 
             {/* Payment instructions */}
@@ -476,11 +553,12 @@ export function PaymentPage() {
               <h2>ⓘ How to Complete Your Payment</h2>
 
               <div className="payment-steps-grid">
-
                 <article>
                   <b>1</b>
+
                   <div>
                     <strong>Open Banking App</strong>
+
                     <p>
                       Launch ABA Mobile, ACLEDA, Wing,
                       Canadia, or Bakong.
@@ -490,8 +568,10 @@ export function PaymentPage() {
 
                 <article>
                   <b>2</b>
+
                   <div>
                     <strong>Scan KHQR</strong>
+
                     <p>
                       Tap the QR Pay or Scan camera icon
                       on your home screen.
@@ -501,8 +581,10 @@ export function PaymentPage() {
 
                 <article>
                   <b>3</b>
+
                   <div>
                     <strong>Verify Recipient</strong>
+
                     <p>
                       Confirm the merchant and amount
                       before paying.
@@ -512,15 +594,16 @@ export function PaymentPage() {
 
                 <article>
                   <b>4</b>
+
                   <div>
                     <strong>Authorize &amp; Done</strong>
+
                     <p>
                       Authenticate with your banking
                       application.
                     </p>
                   </div>
                 </article>
-
               </div>
 
               <h3>
@@ -542,68 +625,81 @@ export function PaymentPage() {
                 ))}
               </div>
             </section>
-
           </div>
 
           {/* Right sidebar */}
 
           <aside className="payment-sidebar">
-
             <section className="payment-summary">
-
               <div className="payment-summary-heading">
                 <h2>Order Summary</h2>
+
                 <span>{checkout.items.length} Items</span>
               </div>
 
-              {checkout.items.map((item) => (
-                <div className="payment-item" key={item.bookId}>
-                  <div className="payment-book-cover">
-                    BOOK
-                  </div>
+              {checkout.items.map((item) => {
+                const backendItem = order?.items.find(
+                  (line) => line.book_id === item.bookId,
+                );
 
-                  <div>
-                    <strong>{item.title}</strong>
-                    <small>Qty: {item.quantity}</small>
-                  </div>
+                return (
+                  <div className="payment-item" key={item.bookId}>
+                    <div className="payment-book-cover">
+                      BOOK
+                    </div>
 
-                  <b>
-                    {money(
-                      order?.items.find(
-                        (line) => line.book_id === item.bookId,
-                      )?.line_total ?? item.price * item.quantity,
-                      order?.currency ?? "KHR",
-                    )}
-                  </b>
-                </div>
-              ))}
+                    <div>
+                      <strong>{item.title}</strong>
+                      <small>Qty: {item.quantity}</small>
+                    </div>
+
+                    <b>
+                      {money(
+                        backendItem?.line_total ??
+                          item.price * item.quantity,
+                        order?.currency ?? "KHR",
+                      )}
+                    </b>
+                  </div>
+                );
+              })}
 
               <div className="payment-totals">
-
                 <div>
                   <span>Subtotal</span>
+
                   <b>
-                    {order ? money(order.subtotal) : "Calculated by backend"}
+                    {order
+                      ? money(order.subtotal, order.currency)
+                      : "Calculating..."}
                   </b>
                 </div>
 
                 <div>
                   <span>Delivery</span>
+
                   <b>
-                    {order ? money(order.delivery_fee) : "Calculated by backend"}
+                    {order
+                      ? money(order.delivery_fee, order.currency)
+                      : "Calculating..."}
                   </b>
                 </div>
 
                 <div className="payment-total">
                   <strong>Total Amount</strong>
+
                   <b>
-                    {order ? money(order.total) : "—"}
+                    {order
+                      ? money(order.total, order.currency)
+                      : "—"}
+
                     <small>KHR</small>
                   </b>
                 </div>
-
               </div>
             </section>
+
+            {/* Delivery details */}
 
             <section className="payment-delivery">
               <h2>♧ Delivery Details</h2>
@@ -617,6 +713,7 @@ export function PaymentPage() {
               <p>
                 {[
                   customer.address,
+                  customer.village,
                   customer.commune,
                   customer.district,
                   customer.province,
@@ -630,6 +727,8 @@ export function PaymentPage() {
               </small>
             </section>
 
+            {/* Payment security */}
+
             <section className="payment-security">
               <h2>♢ Bakong Payment Security</h2>
 
@@ -641,12 +740,13 @@ export function PaymentPage() {
 
               <div>
                 <small>Need assistance?</small>
-                <strong>Shine Book Shop Customer Support</strong>
+
+                <strong>
+                  Shine Book Shop Customer Support
+                </strong>
               </div>
             </section>
-
           </aside>
-
         </div>
       </main>
 
