@@ -610,7 +610,7 @@ export function PaymentPage() {
                 ACCEPTED NBC BAKONG MEMBER INSTITUTIONS
               </h3>
 
-              <div className="payment-bank-list">
+              {/* <div className="payment-bank-list">
                 {[
                   "ABA Bank",
                   "ACLEDA mobile",
@@ -623,7 +623,7 @@ export function PaymentPage() {
                 ].map((bank) => (
                   <span key={bank}>{bank}</span>
                 ))}
-              </div>
+              </div> */}
             </section>
           </div>
 
