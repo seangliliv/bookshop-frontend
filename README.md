@@ -15,7 +15,7 @@
 - `features/payment/` contains payment and payment-result UI boundaries.
 - `features/orders/` contains customer order-history UI boundaries.
 - `features/auth/` contains login, registration, and password-recovery UI boundaries.
-- `public/` contains static images and book covers.
+
 
 The login and registration screens use a same-origin Next.js auth proxy that
 forwards requests to the configured production authentication API. Configure
@@ -26,7 +26,7 @@ Forgot-password and reset-password remain to be connected to their backend
 endpoints.
 
 For the current Vercel backend, set `AUTH_API_BASE_URL` and
-`NEXT_PUBLIC_API_URL` to `xxxx` is used by catalog requests; server-only auth variables
+`NEXT_PUBLIC_API_URL` is used by catalog requests; server-only auth variables
 need to be configured again in the frontend hosting provider for production.
 
 The corresponding routes are available in `app/checkout`, `app/payment`,
